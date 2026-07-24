@@ -1,0 +1,18 @@
+# Solar2D / build outputs
+build/
+*.apk
+*.aab
+*.ipa
+*.app
+*.zip
+
+# Local save data produced by the simulator
+gemcascade_save.json
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp

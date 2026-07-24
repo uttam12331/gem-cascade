@@ -1,0 +1,31 @@
+-- build.settings
+
+settings = {
+    orientation = {
+        default = "portrait",
+        supported = { "portrait" },
+    },
+
+    android = {
+        minSdkVersion = "23",
+    },
+
+    iphone = {
+        plist = {
+            UIStatusBarHidden = true,
+            UILaunchStoryboardName = "LaunchScreen",
+        },
+    },
+
+    window = {
+        defaultMode = "normal",
+        resizable = false,
+        defaultViewWidth = 360,
+        defaultViewHeight = 640,
+        titleText = { default = "Gem Cascade" },
+    },
+
+    excludeFiles = {
+        all = { "*.md", ".gitignore", "LICENSE" },
+    },
+}
