@@ -1,88 +1,77 @@
 -- scenes/menu.lua
--- Title screen with best score and a tap-to-play prompt.
+-- Title screen with level/stars progress and a Play button.
 
 local composer = require("composer")
 local save = require("lib.save")
+local UI = require("lib.ui")
 
 local scene = composer.newScene()
 
-local centerX = display.contentCenterX
-local centerY = display.contentCenterY
-
-local function onTapStart()
-    composer.gotoScene("scenes.game", { effect = "fade", time = 300 })
-    return true
-end
+local CX = display.contentCenterX
+local CY = display.contentCenterY
 
 function scene:create(event)
     local group = self.view
+    UI.background(group)
 
-    local bg = display.newRect(group, centerX, centerY,
-        display.actualContentWidth, display.actualContentHeight)
-    bg:setFillColor(0.07, 0.08, 0.14)
-
-    local title = display.newText({
-        parent = group, text = "GEM",
-        x = centerX, y = centerY - 240,
-        font = native.systemFontBold, fontSize = 100,
+    -- Title.
+    local t1 = display.newText({
+        parent = group, text = "GEM", x = CX, y = CY - 300,
+        font = native.systemFontBold, fontSize = 104,
     })
-    title:setFillColor(0.55, 0.85, 1)
+    t1:setFillColor(UI.theme.accent[1], UI.theme.accent[2], UI.theme.accent[3])
 
-    local title2 = display.newText({
-        parent = group, text = "CASCADE",
-        x = centerX, y = centerY - 150,
-        font = native.systemFontBold, fontSize = 76,
+    local t2 = display.newText({
+        parent = group, text = "CASCADE", x = CX, y = CY - 205,
+        font = native.systemFontBold, fontSize = 78,
     })
-    title2:setFillColor(0.95, 0.85, 0.35)
+    t2:setFillColor(UI.theme.gold[1], UI.theme.gold[2], UI.theme.gold[3])
 
-    self.bestText = display.newText({
-        parent = group, text = "Best: 0",
-        x = centerX, y = centerY + 10,
-        font = native.systemFont, fontSize = 40,
+    -- Progress cards (values filled in on show).
+    self.levelCard = UI.statCard(group, {
+        x = CX - 155, y = CY - 60, w = 270, h = 120,
+        label = "LEVEL", value = "1", valueSize = 56,
+        valueColor = UI.theme.accent,
     })
-    self.bestText:setFillColor(0.7, 0.75, 0.9)
+    self.starCard = UI.statCard(group, {
+        x = CX + 155, y = CY - 60, w = 270, h = 120,
+        label = "STARS", value = "0", valueSize = 56,
+        valueColor = UI.theme.gold,
+    })
 
+    -- How to play.
     local how = display.newText({
-        parent = group,
-        text = "Swap adjacent gems to line up 3 or more.\nChain cascades for combo multipliers.\nYou have 20 moves.",
-        x = centerX, y = centerY + 120, width = 620, align = "center",
+        parent = group, width = 620, align = "center",
+        text = "Swipe a gem into a neighbour to match 3+.\n"
+            .. "Match 4 for a Line Blast, 5 for a Color Bomb.\n"
+            .. "Hit the target score before you run out of moves.",
+        x = CX, y = CY + 110,
         font = native.systemFont, fontSize = 28,
     })
-    how:setFillColor(0.6, 0.65, 0.8)
+    how:setFillColor(UI.theme.textDim[1], UI.theme.textDim[2], UI.theme.textDim[3])
 
-    self.prompt = display.newText({
-        parent = group, text = "TAP TO PLAY",
-        x = centerX, y = centerY + 280,
-        font = native.systemFontBold, fontSize = 46,
+    -- Play button.
+    UI.button(group, {
+        x = CX, y = CY + 260, w = 380, h = 96, label = "PLAY", fontSize = 46,
+        color = UI.theme.accent,
+        onTap = function()
+            composer.gotoScene("scenes.game", {
+                effect = "fade", time = 300,
+                params = { level = save.load().level },
+            })
+        end,
     })
-    self.prompt:setFillColor(1, 1, 1)
-end
-
-function scene:startPulse()
-    local prompt = self.prompt
-    local function down()
-        transition.to(prompt, { alpha = 0.3, time = 700, onComplete = function()
-            transition.to(prompt, { alpha = 1, time = 700, onComplete = down })
-        end })
-    end
-    down()
 end
 
 function scene:show(event)
     if event.phase == "did" then
-        self.bestText.text = "Best: " .. save.load().highScore
-        self:startPulse()
-        Runtime:addEventListener("tap", onTapStart)
+        local data = save.load()
+        self.levelCard.value.text = tostring(data.level)
+        self.starCard.value.text = tostring(save.totalStars(data))
     end
 end
 
-function scene:hide(event)
-    if event.phase == "will" then
-        transition.cancel(self.prompt)
-        Runtime:removeEventListener("tap", onTapStart)
-    end
-end
-
+function scene:hide(event) end
 function scene:destroy(event) end
 
 scene:addEventListener("create", scene)

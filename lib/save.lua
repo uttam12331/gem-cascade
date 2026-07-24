@@ -1,5 +1,5 @@
 -- lib/save.lua
--- Minimal, crash-safe JSON persistence for the high score.
+-- Crash-safe JSON persistence for level progress and per-level star ratings.
 
 local json = require("json")
 
@@ -8,7 +8,7 @@ local M = {}
 local filePath = system.pathForFile("gemcascade_save.json", system.DocumentsDirectory)
 
 function M.load()
-    local defaults = { highScore = 0 }
+    local defaults = { level = 1, stars = {} }
 
     local file = io.open(filePath, "r")
     if not file then
@@ -23,7 +23,8 @@ function M.load()
         return defaults
     end
 
-    decoded.highScore = decoded.highScore or 0
+    decoded.level = decoded.level or 1
+    decoded.stars = decoded.stars or {}
     return decoded
 end
 
@@ -36,6 +37,15 @@ function M.save(data)
     file:write(json.encode(data))
     io.close(file)
     return true
+end
+
+-- Total stars collected across all levels.
+function M.totalStars(data)
+    local total = 0
+    for _, s in pairs(data.stars or {}) do
+        total = total + s
+    end
+    return total
 end
 
 return M

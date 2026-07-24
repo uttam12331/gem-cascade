@@ -1,43 +1,39 @@
 -- scenes/game.lua
 --
--- Rendering, input, and the animation state machine for Gem Cascade.
+-- Rendering, swipe input, level flow, and the animation state machine.
 --
--- This scene is the "view + controller": it owns the on-screen gem objects and
--- plays animations, but it delegates every GAME RULE to lib/board.lua (match
--- detection, dead-board detection, board generation). The scene never decides
--- "is this a match?" itself — it asks the pure logic module.
+-- The scene owns the on-screen gems and the animations; every RULE decision
+-- (matches, runs, dead-board, generation) is delegated to lib/board.lua.
 --
--- The hard part of a match-3 is not the rules, it's SEQUENCING the animations
--- (swap -> clear -> fall -> refill -> check again for cascades) while blocking
--- player input until the board is settled. That is handled here by a single
--- `self.busy` lock plus timed continuations (`self:after`).
+-- Feature set:
+--   * Swipe controls — drag a gem into a neighbour to swap.
+--   * Level progression — target score, move limit, and gem-colour count all
+--     scale with the level number (see levelConfig).
+--   * Special gems — a match of 4 leaves a Line Blast, a match of 5+ leaves a
+--     Color Bomb; both trigger chain reactions when cleared.
+--   * A busy-lock so input can't create impossible mid-animation states.
 
 local composer = require("composer")
 local board = require("lib.board")
 local save = require("lib.save")
+local UI = require("lib.ui")
 
 local scene = composer.newScene()
 
 -- --------------------------------------------------------------------------
--- Configuration
+-- Board geometry
 -- --------------------------------------------------------------------------
 local ROWS, COLS = 8, 8
-local NUM_COLORS = 6
-local MOVES_START = 20
-
-local CELL = 80
-local BOARD_LEFT = (display.contentWidth - COLS * CELL) / 2 -- centred: 40
-local BOARD_TOP = 300
+local CELL = 76
+local BOARD_LEFT = (display.contentWidth - COLS * CELL) / 2
+local BOARD_TOP = 340
 local BOARD_CX = BOARD_LEFT + COLS * CELL / 2
+local BOARD_CY = BOARD_TOP + ROWS * CELL / 2
 
 -- Animation durations (ms).
-local SWAP = 140
-local POP = 170
-local FALL = 200
+local SWAP, POP, FALL = 140, 170, 200
 
--- Each colour is a distinct SHAPE as well as a distinct hue, so the board is
--- readable for colour-blind players (a core accessibility principle, not an
--- afterthought). sides = 0 means "circle".
+-- Each colour is a distinct SHAPE too, for colour-blind readability.
 local GEMS = {
     { color = { 0.93, 0.30, 0.34 }, sides = 0 },            -- circle
     { color = { 0.28, 0.56, 0.95 }, sides = 4, rot = 45 },  -- square
@@ -48,12 +44,40 @@ local GEMS = {
 }
 
 -- --------------------------------------------------------------------------
--- Geometry helpers
+-- Level design: difficulty scales with the level number.
+-- --------------------------------------------------------------------------
+local function levelConfig(L)
+    local cfg = {
+        level = L,
+        numColors = math.min(6, 4 + math.floor((L - 1) / 3)), -- 4 -> 5 -> 6
+        moves = math.max(14, 24 - math.floor((L - 1) / 2)),   -- 24 down to 14
+        target = 900 + (L - 1) * 650,
+    }
+    cfg.star2 = math.floor(cfg.target * 1.5)
+    cfg.star3 = math.floor(cfg.target * 2.2)
+    return cfg
+end
+
+local function starsFor(cfg, score)
+    if score >= cfg.star3 then return 3
+    elseif score >= cfg.star2 then return 2
+    elseif score >= cfg.target then return 1 end
+    return 0
+end
+
+-- --------------------------------------------------------------------------
+-- Small helpers
 -- --------------------------------------------------------------------------
 local function xFor(col) return BOARD_LEFT + (col - 0.5) * CELL end
 local function yFor(row) return BOARD_TOP + (row - 0.5) * CELL end
+local function key(r, c) return r * 100 + c end
 
--- Vertices of a regular polygon centred on (0,0).
+local function addCell(clear, r, c)
+    if r >= 1 and r <= ROWS and c >= 1 and c <= COLS then
+        clear[key(r, c)] = { r = r, c = c }
+    end
+end
+
 local function polygonVerts(sides, radius, rotationDeg)
     local verts = {}
     local start = math.rad(rotationDeg or 0) - math.pi / 2
@@ -65,18 +89,17 @@ local function polygonVerts(sides, radius, rotationDeg)
     return verts
 end
 
--- Build a single gem display object for the given colour id.
 local function makeGem(colorId)
     local g = GEMS[colorId]
     local shape
     if g.sides == 0 then
-        shape = display.newCircle(0, 0, CELL * 0.38)
+        shape = display.newCircle(0, 0, CELL * 0.36)
     else
-        shape = display.newPolygon(0, 0, polygonVerts(g.sides, CELL * 0.42, g.rot))
+        shape = display.newPolygon(0, 0, polygonVerts(g.sides, CELL * 0.40, g.rot))
     end
     shape:setFillColor(g.color[1], g.color[2], g.color[3])
     shape.strokeWidth = 2
-    shape:setStrokeColor(1, 1, 1, 0.35)
+    shape:setStrokeColor(1, 1, 1, 0.30)
     return shape
 end
 
@@ -84,13 +107,15 @@ end
 -- Scene lifecycle
 -- --------------------------------------------------------------------------
 function scene:create(event)
-    local bg = display.newRect(self.view, display.contentCenterX, display.contentCenterY,
-        display.actualContentWidth, display.actualContentHeight)
-    bg:setFillColor(0.07, 0.08, 0.14)
+    UI.background(self.view)
 end
 
 function scene:show(event)
-    if event.phase == "did" then self:startGame() end
+    if event.phase == "did" then
+        local p = event.params or {}
+        self.level = p.level or save.load().level or 1
+        self:startGame()
+    end
 end
 
 function scene:hide(event)
@@ -103,52 +128,66 @@ function scene:destroy(event) end
 -- Setup / teardown
 -- --------------------------------------------------------------------------
 function scene:startGame()
+    self.cfg = levelConfig(self.level)
     self.active = true
     self.busy = false
     self.timers = {}
     self.selected = nil
     self.score = 0
     self.combo = 0
-    self.moves = MOVES_START
+    self.moves = self.cfg.moves
+    self.target = self.cfg.target
+    self.numColors = self.cfg.numColors
+    self.finished = false
 
-    -- Board backing panel.
-    self.panel = display.newRoundedRect(self.view, BOARD_CX, BOARD_TOP + ROWS * CELL / 2,
-        COLS * CELL + 16, ROWS * CELL + 16, 18)
-    self.panel:setFillColor(0.11, 0.13, 0.22)
-
-    -- Layers.
-    self.boardGroup = display.newGroup()
-    self.view:insert(self.boardGroup)
-
-    -- Selection outline (created once, moved around).
-    self.selector = display.newRoundedRect(self.view, -100, -100, CELL - 6, CELL - 6, 12)
-    self.selector:setFillColor(0, 0, 0, 0)
-    self.selector.strokeWidth = 5
-    self.selector:setStrokeColor(1, 1, 1, 0.95)
-    self.selector.isVisible = false
-
-    -- HUD.
+    -- ---- HUD ----
     self.hud = display.newGroup()
     self.view:insert(self.hud)
 
-    self.scoreText = display.newText({
-        parent = self.hud, text = "0",
-        x = display.contentCenterX, y = 150,
-        font = native.systemFontBold, fontSize = 72,
+    self.levelPill = UI.pill(self.hud, {
+        x = display.contentCenterX, y = 60, w = 210, h = 56,
+        label = "LEVEL " .. self.level, color = UI.theme.accent,
     })
-    self.scoreText:setFillColor(1, 1, 1)
 
-    self.movesText = display.newText({
-        parent = self.hud, text = "Moves: " .. self.moves,
-        x = display.contentCenterX, y = 225,
-        font = native.systemFont, fontSize = 34,
+    self.scoreCard = UI.statCard(self.hud, {
+        x = display.contentCenterX, y = 150, w = 600, h = 96,
+        label = "SCORE", value = "0", valueSize = 56,
     })
-    self.movesText:setFillColor(0.7, 0.75, 0.9)
 
-    -- Fill the board from a freshly generated, match-free, solvable layout.
+    self.bar = UI.progressBar(self.hud, {
+        x = display.contentCenterX, y = 222, w = 600, h = 18, progress = 0,
+    })
+
+    self.movesCard = UI.statCard(self.hud, {
+        x = display.contentCenterX - 155, y = 288, w = 280, h = 76,
+        label = "MOVES", value = tostring(self.moves), valueSize = 40,
+    })
+    self.targetCard = UI.statCard(self.hud, {
+        x = display.contentCenterX + 155, y = 288, w = 280, h = 76,
+        label = "TARGET", value = tostring(self.target), valueSize = 40,
+        valueColor = UI.theme.textDim,
+    })
+
+    -- ---- Board ----
+    self.panel = UI.panel(self.view, BOARD_CX, BOARD_CY,
+        COLS * CELL + 18, ROWS * CELL + 18, 20, UI.theme.panel)
+
+    self.boardGroup = display.newGroup()
+    self.view:insert(self.boardGroup)
+
+    self.selector = display.newRoundedRect(self.view, -200, -200, CELL - 8, CELL - 8, 14)
+    self.selector:setFillColor(0, 0, 0, 0)
+    self.selector.strokeWidth = 5
+    self.selector:setStrokeColor(1, 1, 1, 0.9)
+    self.selector.isVisible = false
+
+    -- Effects layer on top of everything (combo popups, banners).
+    self.fxGroup = display.newGroup()
+    self.view:insert(self.fxGroup)
+
     self.grid = {}
     for r = 1, ROWS do self.grid[r] = {} end
-    local colours = board.generate(ROWS, COLS, NUM_COLORS)
+    local colours = board.generate(ROWS, COLS, self.numColors)
     for r = 1, ROWS do
         for c = 1, COLS do
             self:createTile(r, c, colours[r][c])
@@ -166,7 +205,6 @@ function scene:stopGame()
         self.timers = nil
     end
 
-    -- Cancel any in-flight tweens on live gems before removing them.
     if self.grid then
         for r = 1, ROWS do
             for c = 1, COLS do
@@ -175,17 +213,17 @@ function scene:stopGame()
             end
         end
     end
-
     if self.selector then transition.cancel(self.selector) end
 
+    display.remove(self.fxGroup)
     display.remove(self.boardGroup)
     display.remove(self.selector)
-    display.remove(self.hud)
     display.remove(self.panel)
-    self.boardGroup, self.selector, self.hud, self.panel, self.grid = nil, nil, nil, nil, nil
+    display.remove(self.hud)
+    self.fxGroup, self.boardGroup, self.selector, self.panel, self.hud, self.grid =
+        nil, nil, nil, nil, nil, nil
 end
 
--- A guarded timed continuation: never runs after the scene has been torn down.
 function scene:after(ms, fn)
     local handle = timer.performWithDelay(ms, function()
         if self.active then fn() end
@@ -204,16 +242,26 @@ function scene:createTile(r, c, colorId, startY)
     tile.color = colorId
     tile.row = r
     tile.col = c
-    tile:addEventListener("tap", function()
-        self:onTileTap(tile)
-        return true
-    end)
+    tile.special = nil
+    tile:addEventListener("touch", function(e) return self:onTileTouch(e, tile) end)
     self.boardGroup:insert(tile)
     self.grid[r][c] = tile
     return tile
 end
 
--- Snapshot the board as a plain colour grid for the pure logic module.
+-- Restyle a tile into a special gem (kept on the board where a big match was).
+function scene:makeSpecial(tile, stype)
+    tile.special = stype
+    tile.strokeWidth = 6
+    if stype == "color" then
+        tile:setStrokeColor(UI.theme.gold[1], UI.theme.gold[2], UI.theme.gold[3])
+    else
+        tile:setStrokeColor(1, 1, 1) -- line blast: bright white ring
+    end
+    tile.xScale, tile.yScale = 0.5, 0.5
+    transition.to(tile, { time = 180, xScale = 1.1, yScale = 1.1, transition = easing.outBack })
+end
+
 function scene:colours()
     local cg = {}
     for r = 1, ROWS do
@@ -226,22 +274,53 @@ function scene:colours()
     return cg
 end
 
--- --------------------------------------------------------------------------
--- Input
--- --------------------------------------------------------------------------
-function scene:onTileTap(tile)
-    if self.busy or not self.active then return end
-
-    local sel = self.selected
-    if not sel then
-        self:select(tile)
-    elseif sel == tile then
-        self:deselect()
-    elseif (math.abs(sel.row - tile.row) + math.abs(sel.col - tile.col)) == 1 then
-        self:trySwap(sel, tile)
-    else
-        self:select(tile) -- move selection to the new gem
+function scene:mostCommonColor()
+    local tally = {}
+    for r = 1, ROWS do
+        for c = 1, COLS do
+            local t = self.grid[r][c]
+            if t then tally[t.color] = (tally[t.color] or 0) + 1 end
+        end
     end
+    local best, bestN = 1, -1
+    for colr, n in pairs(tally) do
+        if n > bestN then best, bestN = colr, n end
+    end
+    return best
+end
+
+-- --------------------------------------------------------------------------
+-- Swipe input
+-- --------------------------------------------------------------------------
+function scene:onTileTouch(event, tile)
+    if not self.active or self.busy then return true end
+
+    if event.phase == "began" then
+        display.getCurrentStage():setFocus(tile, event.id)
+        tile._sx, tile._sy, tile._swiping = event.x, event.y, true
+        self:select(tile)
+    elseif event.phase == "moved" and tile._swiping then
+        local dx, dy = event.x - tile._sx, event.y - tile._sy
+        if (dx * dx + dy * dy) >= (CELL * 0.33) ^ 2 then
+            tile._swiping = false
+            display.getCurrentStage():setFocus(tile, nil)
+            self:deselect()
+
+            local nr, nc = tile.row, tile.col
+            if math.abs(dx) > math.abs(dy) then
+                nc = nc + (dx > 0 and 1 or -1)
+            else
+                nr = nr + (dy > 0 and 1 or -1)
+            end
+            local other = (nr >= 1 and nr <= ROWS and nc >= 1 and nc <= COLS) and self.grid[nr][nc]
+            if other then self:trySwap(tile, other) end
+        end
+    elseif event.phase == "ended" or event.phase == "cancelled" then
+        tile._swiping = false
+        display.getCurrentStage():setFocus(tile, nil)
+        self:deselect()
+    end
+    return true
 end
 
 function scene:select(tile)
@@ -252,8 +331,8 @@ function scene:select(tile)
     s.xScale, s.yScale = 1, 1
     transition.cancel(s)
     local function pulse()
-        transition.to(s, { time = 450, xScale = 1.08, yScale = 1.08, onComplete = function()
-            transition.to(s, { time = 450, xScale = 1, yScale = 1, onComplete = pulse })
+        transition.to(s, { time = 420, xScale = 1.08, yScale = 1.08, onComplete = function()
+            transition.to(s, { time = 420, xScale = 1, yScale = 1, onComplete = pulse })
         end })
     end
     pulse()
@@ -268,7 +347,7 @@ function scene:deselect()
 end
 
 -- --------------------------------------------------------------------------
--- Swapping (with the classic "illegal swaps bounce back" rule)
+-- Swapping
 -- --------------------------------------------------------------------------
 function scene:swapTiles(a, b, animate)
     local ar, ac, br, bc = a.row, a.col, b.row, b.col
@@ -284,68 +363,142 @@ function scene:swapTiles(a, b, animate)
 end
 
 function scene:trySwap(a, b)
-    self:deselect()
     self.busy = true
     self:swapTiles(a, b, true)
+    self.lastSwap = { { r = a.row, c = a.col }, { r = b.row, c = b.col } }
 
     self:after(SWAP, function()
-        if #board.findMatches(self:colours(), ROWS, COLS) > 0 then
-            -- Legal move: spend a move and resolve any cascades.
+        local runs = board.findRuns(self:colours(), ROWS, COLS)
+        if #runs > 0 then
             self.moves = self.moves - 1
-            self.combo = 0
+            self.combo = 1
             self:updateHUD()
-            self:resolve()
+            self:resolveRuns(runs)
+        elseif a.special or b.special then
+            -- Swapping a special with no line-up still detonates it.
+            self.moves = self.moves - 1
+            self.combo = 1
+            self:updateHUD()
+            local clear = {}
+            if a.special then addCell(clear, a.row, a.col) end
+            if b.special then addCell(clear, b.row, b.col) end
+            self:applyClear(clear, {})
         else
-            -- Illegal move: bounce back, no move spent.
-            self:swapTiles(a, b, true)
+            self:swapTiles(a, b, true) -- illegal: bounce back
             self:after(SWAP, function() self.busy = false end)
         end
     end)
 end
 
 -- --------------------------------------------------------------------------
--- Cascade resolution (the core loop)
+-- Cascade resolution
 -- --------------------------------------------------------------------------
+function scene:preferredCell(run)
+    if self.lastSwap then
+        for _, cell in ipairs(run.cells) do
+            for _, sw in ipairs(self.lastSwap) do
+                if cell.r == sw.r and cell.c == sw.c then return cell end
+            end
+        end
+    end
+    return run.cells[math.ceil(#run.cells / 2)]
+end
+
 function scene:resolve()
     if not self.active then return end
-
-    local matches = board.findMatches(self:colours(), ROWS, COLS)
-    if #matches == 0 then
+    local runs = board.findRuns(self:colours(), ROWS, COLS)
+    if #runs == 0 then
         self:onSettled()
         return
     end
-
-    -- Score scales with cascade depth: deeper chains are worth more.
     self.combo = self.combo + 1
-    self.score = self.score + #matches * 10 * self.combo
-    self:updateHUD()
-    if self.combo >= 2 then self:showCombo(self.combo) end
+    self:resolveRuns(runs)
+end
 
-    -- Pop every matched gem.
-    for _, m in ipairs(matches) do
-        local t = self.grid[m.r][m.c]
-        if t then
-            self.grid[m.r][m.c] = nil
-            transition.to(t, {
-                time = POP, xScale = 0.1, yScale = 0.1, alpha = 0,
-                onComplete = function() display.remove(t) end,
-            })
+function scene:resolveRuns(runs)
+    local clear, keep = {}, {}
+    for _, run in ipairs(runs) do
+        for _, cell in ipairs(run.cells) do addCell(clear, cell.r, cell.c) end
+        if run.len >= 4 then
+            local kc = self:preferredCell(run)
+            local stype = (run.len >= 5) and "color" or (run.orient == "h" and "lineH" or "lineV")
+            keep[key(kc.r, kc.c)] = { r = kc.r, c = kc.c, type = stype }
+        end
+    end
+    if self.combo >= 2 then self:showCombo(self.combo) end
+    self:applyClear(clear, keep)
+end
+
+-- Detonate any special gems caught in the clear set, chaining as we go.
+function scene:expandSpecials(clear)
+    local processed = {}
+    local function nextSpecial()
+        for k, cell in pairs(clear) do
+            if not processed[k] then
+                local t = self.grid[cell.r][cell.c]
+                if t and t.special then return cell, k end
+            end
         end
     end
 
-    -- Then collapse + refill, then check again for chain reactions.
+    local cell, k = nextSpecial()
+    while cell do
+        processed[k] = true
+        local t = self.grid[cell.r][cell.c]
+        local sp = t and t.special
+        if sp == "lineH" then
+            for c = 1, COLS do addCell(clear, cell.r, c) end
+        elseif sp == "lineV" then
+            for r = 1, ROWS do addCell(clear, r, cell.c) end
+        elseif sp == "color" then
+            local targetColor = self:mostCommonColor()
+            for r = 1, ROWS do
+                for c = 1, COLS do
+                    local tt = self.grid[r][c]
+                    if tt and tt.color == targetColor then addCell(clear, r, c) end
+                end
+            end
+        end
+        cell, k = nextSpecial()
+    end
+end
+
+function scene:applyClear(clear, keep)
+    self:expandSpecials(clear)
+    for k in pairs(keep) do clear[k] = nil end -- kept cells become specials
+
+    local n = 0
+    for _ in pairs(clear) do n = n + 1 end
+    if n == 0 and next(keep) == nil then
+        self.busy = false
+        return
+    end
+
+    self.score = self.score + n * 10 * math.max(1, self.combo)
+    self:updateHUD()
+
+    for _, cell in pairs(clear) do
+        local t = self.grid[cell.r][cell.c]
+        if t then
+            self.grid[cell.r][cell.c] = nil
+            transition.to(t, { time = POP, xScale = 0.1, yScale = 0.1, alpha = 0,
+                onComplete = function() display.remove(t) end })
+        end
+    end
+    for _, sp in pairs(keep) do
+        local t = self.grid[sp.r][sp.c]
+        if t then self:makeSpecial(t, sp.type) end
+    end
+
     self:after(POP, function()
         self:collapseAndRefill()
         self:after(FALL + 30, function() self:resolve() end)
     end)
 end
 
--- Gravity for existing gems + spawning new gems from the top, per column.
 function scene:collapseAndRefill()
     for c = 1, COLS do
         local writePtr = ROWS
-
-        -- Pull surviving gems downward.
         for r = ROWS, 1, -1 do
             local t = self.grid[r][c]
             if t then
@@ -358,28 +511,22 @@ function scene:collapseAndRefill()
                 writePtr = writePtr - 1
             end
         end
-
-        -- Fill the remaining top cells (rows 1..writePtr) with new gems that
-        -- drop in from above the board.
         local empties = writePtr
         for r = writePtr, 1, -1 do
-            local t = self:createTile(r, c, math.random(NUM_COLORS), yFor(r) - empties * CELL)
+            local t = self:createTile(r, c, math.random(self.numColors), yFor(r) - empties * CELL)
             transition.to(t, { y = yFor(r), time = FALL })
         end
     end
 end
 
 -- --------------------------------------------------------------------------
--- Settle / dead-board handling
+-- Settle / level flow
 -- --------------------------------------------------------------------------
 function scene:onSettled()
     if self.moves <= 0 then
-        self:gameOver()
+        if self.score >= self.target then self:levelComplete() else self:levelFailed() end
         return
     end
-
-    -- If the settled board has no legal move, reshuffle instead of soft-locking.
-    -- Otherwise the board is stable and safe — hand control back to the player.
     if not board.hasValidMove(self:colours(), ROWS, COLS) then
         self:reshuffle()
     else
@@ -389,15 +536,13 @@ end
 
 function scene:reshuffle()
     self.busy = true
-
     local banner = display.newText({
-        parent = self.hud, text = "No moves — shuffling!",
-        x = display.contentCenterX, y = BOARD_TOP - 24,
+        parent = self.fxGroup, text = "No moves — shuffling!",
+        x = display.contentCenterX, y = BOARD_CY,
         font = native.systemFontBold, fontSize = 34,
     })
-    banner:setFillColor(1, 0.8, 0.4)
+    banner:setFillColor(UI.theme.gold[1], UI.theme.gold[2], UI.theme.gold[3])
 
-    -- Fade out the old gems.
     for r = 1, ROWS do
         for c = 1, COLS do
             local t = self.grid[r][c]
@@ -409,7 +554,7 @@ function scene:reshuffle()
         end
     end
 
-    local colours = board.generate(ROWS, COLS, NUM_COLORS)
+    local colours = board.generate(ROWS, COLS, self.numColors)
     self:after(180, function()
         for r = 1, ROWS do
             for c = 1, COLS do
@@ -425,41 +570,57 @@ function scene:reshuffle()
     end)
 end
 
+function scene:levelComplete()
+    if self.finished then return end
+    self.finished = true
+
+    local stars = starsFor(self.cfg, self.score)
+    local data = save.load()
+    data.stars = data.stars or {}
+    local prev = data.stars[tostring(self.level)] or 0
+    if stars > prev then data.stars[tostring(self.level)] = stars end
+    if self.level >= (data.level or 1) then data.level = self.level + 1 end
+    save.save(data)
+
+    self:after(500, function()
+        composer.gotoScene("scenes.gameover", { effect = "fade", time = 300,
+            params = { won = true, level = self.level, score = self.score,
+                target = self.target, stars = stars } })
+    end)
+end
+
+function scene:levelFailed()
+    if self.finished then return end
+    self.finished = true
+
+    self:after(500, function()
+        composer.gotoScene("scenes.gameover", { effect = "fade", time = 300,
+            params = { won = false, level = self.level, score = self.score,
+                target = self.target, stars = 0 } })
+    end)
+end
+
 -- --------------------------------------------------------------------------
--- HUD / juice / game over
+-- HUD / juice
 -- --------------------------------------------------------------------------
 function scene:updateHUD()
-    self.scoreText.text = tostring(self.score)
-    self.movesText.text = "Moves: " .. math.max(0, self.moves)
+    self.scoreCard.value.text = tostring(self.score)
+    self.movesCard.value.text = tostring(math.max(0, self.moves))
+    self.bar.set(self.score / self.target)
+    if self.score >= self.target then
+        self.bar.setColor(UI.theme.good)
+    end
 end
 
 function scene:showCombo(n)
     local t = display.newText({
-        parent = self.hud, text = "COMBO x" .. n .. "!",
-        x = BOARD_CX, y = BOARD_TOP + ROWS * CELL / 2,
-        font = native.systemFontBold, fontSize = 60,
+        parent = self.fxGroup, text = "COMBO x" .. n .. "!",
+        x = BOARD_CX, y = BOARD_CY,
+        font = native.systemFontBold, fontSize = 62,
     })
-    t:setFillColor(0.98, 0.85, 0.35)
+    t:setFillColor(UI.theme.gold[1], UI.theme.gold[2], UI.theme.gold[3])
     transition.to(t, { time = 650, y = t.y - 90, alpha = 0, xScale = 1.4, yScale = 1.4,
         onComplete = function() display.remove(t) end })
-end
-
-function scene:gameOver()
-    local finalScore = self.score
-    local data = save.load()
-    local isBest = false
-    if finalScore > (data.highScore or 0) then
-        data.highScore = finalScore
-        save.save(data)
-        isBest = true
-    end
-
-    self:after(400, function()
-        composer.gotoScene("scenes.gameover", {
-            effect = "fade", time = 300,
-            params = { score = finalScore, isBest = isBest },
-        })
-    end)
 end
 
 scene:addEventListener("create", scene)

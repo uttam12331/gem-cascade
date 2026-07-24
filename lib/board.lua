@@ -62,6 +62,56 @@ function M.findMatches(colours, rows, cols)
     return list
 end
 
+-- Like findMatches, but returns the RUNS themselves rather than a flat cell
+-- list — each run carries its cells, length, orientation and colour. The
+-- rendering layer needs this to decide which special gem a match earns
+-- (length 4 -> line clearer, length 5+ -> colour bomb).
+function M.findRuns(colours, rows, cols)
+    local runs = {}
+
+    -- Horizontal runs.
+    for r = 1, rows do
+        local c = 1
+        while c <= cols do
+            local col = colours[r][c]
+            if col ~= 0 then
+                local c2 = c
+                while c2 + 1 <= cols and colours[r][c2 + 1] == col do c2 = c2 + 1 end
+                if (c2 - c + 1) >= 3 then
+                    local cells = {}
+                    for cc = c, c2 do cells[#cells + 1] = { r = r, c = cc } end
+                    runs[#runs + 1] = { cells = cells, len = c2 - c + 1, orient = "h", color = col }
+                end
+                c = c2 + 1
+            else
+                c = c + 1
+            end
+        end
+    end
+
+    -- Vertical runs.
+    for c = 1, cols do
+        local r = 1
+        while r <= rows do
+            local col = colours[r][c]
+            if col ~= 0 then
+                local r2 = r
+                while r2 + 1 <= rows and colours[r2 + 1][c] == col do r2 = r2 + 1 end
+                if (r2 - r + 1) >= 3 then
+                    local cells = {}
+                    for rr = r, r2 do cells[#cells + 1] = { r = rr, c = c } end
+                    runs[#runs + 1] = { cells = cells, len = r2 - r + 1, orient = "v", color = col }
+                end
+                r = r2 + 1
+            else
+                r = r + 1
+            end
+        end
+    end
+
+    return runs
+end
+
 -- Is there at least one legal move — i.e. a swap of two adjacent cells that
 -- would create a match? Used to detect a dead board and trigger a reshuffle.
 --

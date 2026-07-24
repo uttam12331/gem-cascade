@@ -8,13 +8,17 @@ A polished match-3 puzzle built with **[Solar2D](https://solar2d.com/)** and **L
 
 ## 🎮 How to play
 
-- **Tap** a gem to select it (a white outline appears).
-- **Tap an adjacent gem** to swap them.
-- A swap that makes a match of 3+ clears those gems and scores points.
-- A swap that makes **no** match bounces back and costs you nothing.
+- **Swipe** a gem into an adjacent gem to swap them.
+- Line up **3+** of the same shape to clear them and score.
+- **Match 4** in a row → leaves a **Line Blast** (clears a whole row or column).
+- **Match 5+** → leaves a **Color Bomb** (clears every gem of one colour).
+- Special gems **chain** — detonating one can set off others.
+- A swap that makes no match bounces back and costs nothing.
 - Cleared gems fall and refill — chained clears (**cascades**) multiply your score.
-- You get **20 moves**. Maximise your score before they run out.
+- Clear the level's **target score** before you run out of **moves**, and earn **1–3 stars**.
 - If the board ever runs out of legal moves, it **auto-reshuffles** so you're never stuck.
+
+**Levels get harder as you progress** — the target score rises, moves tighten, and more gem colours are added.
 
 Each gem is a **distinct shape as well as a colour**, so the board is fully readable for colour-blind players.
 
@@ -33,11 +37,12 @@ gem-cascade/
 ├── build.settings      # orientation / window / build config
 ├── lib/
 │   ├── board.lua       # PURE match-3 logic — no display code, unit-testable
-│   └── save.lua        # crash-safe JSON high-score persistence
+│   ├── ui.lua          # reusable UI kit (theme, panels, buttons, cards, bar)
+│   └── save.lua        # crash-safe JSON level/stars persistence
 ├── scenes/
-│   ├── menu.lua        # title + best score
-│   ├── game.lua        # rendering, input, and the animation state machine
-│   └── gameover.lua    # results + new-best + retry/menu
+│   ├── menu.lua        # title + level/stars progress + play
+│   ├── game.lua        # rendering, swipe input, levels, specials, state machine
+│   └── gameover.lua    # level complete / failed, star rating, next/retry/menu
 ├── DEVLOG.md           # how each system works and why
 ├── LICENSE             # MIT
 └── README.md
@@ -47,13 +52,16 @@ gem-cascade/
 
 - **Separation of concerns.** All game *rules* live in [`lib/board.lua`](lib/board.lua) as pure functions over a 2D colour array — no Solar2D dependency, testable in plain Lua. The scene only renders and animates. It never decides "is this a match?" itself.
 - **An O(rows·cols) match detector** using a single run-length scan (no repeated full-grid re-scans).
+- **Special gems with chain reactions** — match-4 → Line Blast, match-5 → Color Bomb, resolved through a work-list that detonates specials caught in a clear and re-queues any they trigger.
 - **A cascade resolution loop** — clear → gravity → refill → *re-check* — with a combo multiplier that rewards chain reactions.
-- **The "illegal swaps bounce back" rule**, the detail that separates a real match-3 from a broken one.
+- **Level progression** — target score, move budget, and colour count all scale from the level number.
+- **Swipe input** with directional detection and focus capture, plus the "illegal swaps bounce back" rule.
 - **Dead-board detection + auto-reshuffle.** Before returning control, the game checks whether any legal move exists; if not, it reshuffles into a guaranteed-solvable layout.
 - **A busy-lock animation state machine** so player input is safely ignored while the board is settling.
 - **Guaranteed-fair board generation** — new boards contain zero pre-made matches *and* at least one legal move.
+- **A reusable UI kit** ([`lib/ui.lua`](lib/ui.lua)) — one theme + shared builders (panels, buttons, stat cards, progress bar) drive every screen.
 - **Accessibility by design** — shape + colour encoding, not colour alone.
-- **No external art** — every gem is drawn with Solar2D vector shapes, so it runs anywhere with zero asset setup.
+- **No external art** — every gem and UI element is drawn with Solar2D vector shapes.
 
 ## 🛠️ Tech
 
@@ -63,7 +71,8 @@ gem-cascade/
 
 ## 🚧 Roadmap
 
-- Special gems (line-clearers, bombs) from matches of 4 / 5 / L-shapes.
+- A 3×3 bomb from L / T shaped matches (extends the current run detector).
+- Combining two specials for a bigger blast (Line + Color, Color + Color).
 - A move-hint system that highlights a legal move after idle time (reuses the existing dead-board search).
 - Sound + particle bursts on clears.
 - Unit tests for `board.lua` (it's already structured for them).

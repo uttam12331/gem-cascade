@@ -89,8 +89,30 @@ A subtle requirement: the *starting* board must have **no pre-made matches** (or
 
 Every colour is also a distinct **shape** (circle, square, diamond, triangle, pentagon, hexagon). Roughly 1 in 12 men has some form of colour-vision deficiency; a match-3 that encodes state in colour *alone* is unplayable for them. Encoding it in shape too costs nothing and makes the game work for everyone — the kind of detail worth doing by default.
 
+## 8. Special gems as a work-list, not a special case
+
+Match-4 leaves a **Line Blast**; match-5+ leaves a **Color Bomb**. The interesting part isn't creating them — it's *detonating* them, because a special caught in a clear can add gems that contain *other* specials, which must also detonate. That's a graph traversal, so I model it as one:
+
+- `expandSpecials(clearSet)` scans the clear set for any cell whose gem is special and not yet processed.
+- It adds that special's targets to the clear set — a whole row/column for a Line Blast, or every gem of the most common colour for a Color Bomb.
+- Newly added cells may themselves be specials, so it loops until no unprocessed special remains.
+
+Because the expansion feeds back into the *same* set the cascade loop already clears, specials "just work" inside cascades with no separate code path. Creating a special is handled by **keeping** one cell of a big match instead of clearing it, then restyling it — so the run detector needed to report match *length and orientation*, which is exactly why [`board.lua`](lib/board.lua) grew a `findRuns` alongside `findMatches`.
+
+## 9. Swipe input without a tangle of state
+
+Swipe controls are a small state machine per touch: on `began` capture the start point and take **focus** (so the gesture keeps tracking even if the finger slides off the gem); on `moved`, once the drag passes a threshold, pick the dominant axis, find the neighbour in that direction, and fire the swap; on `ended`, release focus. Taking focus is the detail that makes fast swipes feel reliable instead of dropping halfway.
+
+## 10. Difficulty as data, not code
+
+Every level is derived from one function, `levelConfig(L)` — target score, move budget, and colour count are all formulas of the level number. Adding *more colours* is the most effective difficulty lever: fewer accidental matches means the player has to plan. Keeping this as data (a config table) rather than scattered `if level > 5` checks means the whole difficulty curve can be read — and retuned — in one place, the same philosophy as the `TUNING` table in my arcade project.
+
+## 11. One UI language for every screen
+
+The HUD, menu, and result screens all draw from [`lib/ui.lua`](lib/ui.lua): a single colour theme plus builders for panels, buttons, stat cards, a pill badge, and a progress bar. This is the same separation idea as the logic/render split — the screens describe *what* they show (a SCORE card, a PLAY button), not *how* a button is drawn or animated. Restyling the whole game is a one-file change.
+
 ---
 
 ### Takeaway
 
-None of these systems is individually huge, but together they're what separates "gems that swap" from "a match-3 that never breaks." The parts I'm most happy with are the ones you *don't* notice while playing: the input lock that prevents impossible states, the bounce-back on illegal swaps, and the reshuffle that means the game can never soft-lock.
+None of these systems is individually huge, but together they're what separates "gems that swap" from "a match-3 that never breaks." The parts I'm most happy with are the ones you *don't* notice while playing: the input lock that prevents impossible states, the bounce-back on illegal swaps, the special-gem work-list that chains for free, and the reshuffle that means the game can never soft-lock.
