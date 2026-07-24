@@ -176,6 +176,8 @@ function scene:stopGame()
         end
     end
 
+    if self.selector then transition.cancel(self.selector) end
+
     display.remove(self.boardGroup)
     display.remove(self.selector)
     display.remove(self.hud)
