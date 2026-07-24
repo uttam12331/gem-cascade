@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 440" width="800" height="440" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <g id="gCircle"><circle r="26" fill="#ee4d57" stroke="#fff" stroke-opacity="0.3" stroke-width="2"/></g>
+    <g id="gSquare"><rect x="-24" y="-24" width="48" height="48" rx="9" fill="#478ff2" stroke="#fff" stroke-opacity="0.3" stroke-width="2"/></g>
+    <g id="gDiamond"><polygon points="0,-28 28,0 0,28 -28,0" fill="#59cc72" stroke="#fff" stroke-opacity="0.3" stroke-width="2"/></g>
+    <g id="gTri"><polygon points="0,-27 25,21 -25,21" fill="#fad047" stroke="#fff" stroke-opacity="0.3" stroke-width="2"/></g>
+    <g id="gHex"><polygon points="0,-27 23.38,-13.5 23.38,13.5 0,27 -23.38,13.5 -23.38,-13.5" fill="#b873f2" stroke="#fff" stroke-opacity="0.3" stroke-width="2"/></g>
+    <g id="gPenta"><polygon points="0,-27 25.68,-8.34 15.86,21.84 -15.86,21.84 -25.68,-8.34" fill="#f78c4d" stroke="#fff" stroke-opacity="0.3" stroke-width="2"/></g>
+  </defs>
+
+  <rect width="800" height="440" fill="#10121f"/>
+  <text x="176" y="52" fill="#5cb8ff" font-size="34" font-weight="bold" letter-spacing="2">GEM CASCADE</text>
+  <text x="624" y="40" fill="#9aa3c4" font-size="16" text-anchor="end" letter-spacing="2">SCORE</text>
+  <text x="624" y="66" fill="#fff" font-size="30" font-weight="bold" text-anchor="end">3450</text>
+
+  <!-- board panel -->
+  <rect x="176" y="84" width="448" height="300" rx="20" fill="#171a2b" stroke="#fff" stroke-opacity="0.06"/>
+
+  <!-- gem grid (6 x 4) -->
+  <use href="#gCircle" x="220" y="126"/><use href="#gSquare" x="292" y="126"/><use href="#gDiamond" x="364" y="126"/><use href="#gTri" x="436" y="126"/><use href="#gHex" x="508" y="126"/><use href="#gPenta" x="580" y="126"/>
+  <use href="#gSquare" x="220" y="198"/><use href="#gDiamond" x="292" y="198"/><use href="#gTri" x="364" y="198"/><use href="#gHex" x="436" y="198"/>
+  <use href="#gDiamond" x="220" y="270"/><use href="#gTri" x="292" y="270"/><use href="#gHex" x="364" y="270"/><use href="#gPenta" x="436" y="270"/><use href="#gCircle" x="508" y="270"/><use href="#gSquare" x="580" y="270"/>
+  <use href="#gTri" x="220" y="342"/><use href="#gHex" x="292" y="342"/><use href="#gPenta" x="364" y="342"/><use href="#gCircle" x="436" y="342"/><use href="#gSquare" x="508" y="342"/><use href="#gDiamond" x="580" y="342"/>
+
+  <!-- column dropping in (gravity/refill) -->
+  <g transform="translate(508,198)"><use href="#gPenta"/>
+    <animateTransform attributeName="transform" type="translate" values="508 -20;508 198" dur="2.6s" keyTimes="0;1" calcMode="spline" keySplines="0.3 0 0.2 1" repeatCount="indefinite"/>
+  </g>
+  <g transform="translate(580,198)"><use href="#gCircle"/>
+    <animateTransform attributeName="transform" type="translate" values="580 -20;580 198" dur="2.6s" begin="-0.3s" keyTimes="0;1" calcMode="spline" keySplines="0.3 0 0.2 1" repeatCount="indefinite"/>
+  </g>
+
+  <!-- pulsing gems -->
+  <g transform="translate(364,270)"><use href="#gHex"/>
+    <animateTransform attributeName="transform" type="scale" additive="sum" values="1;1.15;1" dur="1.7s" repeatCount="indefinite"/>
+  </g>
+  <g transform="translate(292,342)"><use href="#gHex"/>
+    <animateTransform attributeName="transform" type="scale" additive="sum" values="1;1.13;1" dur="2.1s" begin="-0.7s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- swap selector sliding between two gems -->
+  <rect x="-31" y="-31" width="62" height="62" rx="12" fill="none" stroke="#fff" stroke-width="4" opacity="0.9">
+    <animateTransform attributeName="transform" type="translate" values="292 198;364 198;292 198" dur="2.8s" repeatCount="indefinite"/>
+  </rect>
+
+  <!-- combo popup floating up -->
+  <text x="400" y="250" fill="#f2d95a" font-size="34" font-weight="bold" text-anchor="middle" opacity="0">COMBO x3!
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.2;0.7;1" dur="2.8s" repeatCount="indefinite"/>
+    <animateTransform attributeName="transform" type="translate" values="0 30;0 -40" dur="2.8s" repeatCount="indefinite"/>
+  </text>
+
+  <text x="400" y="418" fill="#8a90ad" font-size="15" text-anchor="middle" letter-spacing="4">MATCH-3 &#183; CASCADES &#183; SPECIAL GEMS &#183; SOLAR2D</text>
+</svg>

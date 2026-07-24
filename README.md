@@ -1,5 +1,7 @@
 # 💎 Gem Cascade
 
+![Gem Cascade preview](docs/preview.svg)
+
 A polished match-3 puzzle built with **[Solar2D](https://solar2d.com/)** and **Lua**. Swap adjacent gems to line up three or more; matches clear, gems fall, and new gems drop in — often triggering **cascades** that chain into combo multipliers.
 
 > Built as a portfolio piece to show *algorithmic* game programming, not just moving sprites: match detection, cascade resolution, dead-board detection with auto-reshuffle, and game logic cleanly decoupled from rendering. See **[DEVLOG.md](DEVLOG.md)** for the reasoning behind each system.
