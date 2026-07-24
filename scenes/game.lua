@@ -53,16 +53,7 @@ local function levelConfig(L)
         moves = math.max(14, 24 - math.floor((L - 1) / 2)),   -- 24 down to 14
         target = 900 + (L - 1) * 650,
     }
-    cfg.star2 = math.floor(cfg.target * 1.5)
-    cfg.star3 = math.floor(cfg.target * 2.2)
     return cfg
-end
-
-local function starsFor(cfg, score)
-    if score >= cfg.star3 then return 3
-    elseif score >= cfg.star2 then return 2
-    elseif score >= cfg.target then return 1 end
-    return 0
 end
 
 -- --------------------------------------------------------------------------
@@ -89,18 +80,35 @@ local function polygonVerts(sides, radius, rotationDeg)
     return verts
 end
 
+-- Vertices for a small 5-point star (used as the Color Bomb icon).
+local function smallStarVerts(radius)
+    local v = {}
+    for i = 0, 9 do
+        local rad = (i % 2 == 0) and radius or radius * 0.45
+        local a = (i / 10) * (2 * math.pi) - math.pi / 2
+        v[#v + 1] = math.cos(a) * rad
+        v[#v + 1] = math.sin(a) * rad
+    end
+    return v
+end
+
+-- A gem is a GROUP (shape + optional special icon) so a special can carry an
+-- icon that travels with it as it falls. group.shape is the coloured shape.
 local function makeGem(colorId)
-    local g = GEMS[colorId]
+    local def = GEMS[colorId]
+    local group = display.newGroup()
     local shape
-    if g.sides == 0 then
+    if def.sides == 0 then
         shape = display.newCircle(0, 0, CELL * 0.36)
     else
-        shape = display.newPolygon(0, 0, polygonVerts(g.sides, CELL * 0.40, g.rot))
+        shape = display.newPolygon(0, 0, polygonVerts(def.sides, CELL * 0.40, def.rot))
     end
-    shape:setFillColor(g.color[1], g.color[2], g.color[3])
+    shape:setFillColor(def.color[1], def.color[2], def.color[3])
     shape.strokeWidth = 2
     shape:setStrokeColor(1, 1, 1, 0.30)
-    return shape
+    group:insert(shape)
+    group.shape = shape
+    return group
 end
 
 -- --------------------------------------------------------------------------
@@ -249,17 +257,70 @@ function scene:createTile(r, c, colorId, startY)
     return tile
 end
 
--- Restyle a tile into a special gem (kept on the board where a big match was).
+-- Restyle a tile into a special gem (kept on the board where a big match was),
+-- add an icon that shows what it does, and announce it.
 function scene:makeSpecial(tile, stype)
     tile.special = stype
-    tile.strokeWidth = 6
+    local shape = tile.shape
+    shape.strokeWidth = 5
     if stype == "color" then
-        tile:setStrokeColor(UI.theme.gold[1], UI.theme.gold[2], UI.theme.gold[3])
+        shape:setStrokeColor(UI.theme.gold[1], UI.theme.gold[2], UI.theme.gold[3])
     else
-        tile:setStrokeColor(1, 1, 1) -- line blast: bright white ring
+        shape:setStrokeColor(1, 1, 1)
     end
+
+    -- Icon: a bar along the clear direction for a Line Blast, a star for a Bomb.
+    local icon
+    if stype == "lineH" then
+        icon = display.newRect(0, 0, CELL * 0.72, 8)
+    elseif stype == "lineV" then
+        icon = display.newRect(0, 0, 8, CELL * 0.72)
+    else
+        icon = display.newPolygon(0, 0, smallStarVerts(CELL * 0.22))
+    end
+    icon:setFillColor(1, 1, 1, 0.95)
+    tile:insert(icon)
+    tile.icon = icon
+
+    self:floatLabel(stype == "color" and "COLOR BOMB!" or "LINE BLAST!",
+        tile.x, tile.y, stype == "color" and UI.theme.gold or { 1, 1, 1 })
+
     tile.xScale, tile.yScale = 0.5, 0.5
-    transition.to(tile, { time = 180, xScale = 1.1, yScale = 1.1, transition = easing.outBack })
+    transition.to(tile, { time = 200, xScale = 1.08, yScale = 1.08, transition = easing.outBack })
+end
+
+-- A short text that floats up and fades (used to announce specials).
+function scene:floatLabel(text, x, y, color)
+    local t = display.newText({
+        parent = self.fxGroup, text = text, x = x, y = y - 8,
+        font = native.systemFontBold, fontSize = 32,
+    })
+    color = color or { 1, 1, 1 }
+    t:setFillColor(color[1], color[2], color[3])
+    transition.to(t, { time = 850, y = y - 80, alpha = 0,
+        onComplete = function() display.remove(t) end })
+end
+
+-- Bright sweep when a Line Blast detonates (across its row or down its column).
+function scene:lineEffect(orient, r, c)
+    local fx
+    if orient == "h" then
+        fx = display.newRect(self.fxGroup, BOARD_CX, yFor(r), COLS * CELL, CELL * 0.6)
+    else
+        fx = display.newRect(self.fxGroup, xFor(c), BOARD_CY, CELL * 0.6, ROWS * CELL)
+    end
+    fx:setFillColor(1, 1, 1, 0.85)
+    fx.blendMode = "add"
+    transition.to(fx, { time = 320, alpha = 0, onComplete = function() display.remove(fx) end })
+end
+
+-- Full-board flash when a Color Bomb detonates.
+function scene:colorFlash()
+    local fx = display.newRect(self.fxGroup, BOARD_CX, BOARD_CY, COLS * CELL, ROWS * CELL)
+    fx:setFillColor(UI.theme.gold[1], UI.theme.gold[2], UI.theme.gold[3])
+    fx.alpha = 0.5
+    fx.blendMode = "add"
+    transition.to(fx, { time = 380, alpha = 0, onComplete = function() display.remove(fx) end })
 end
 
 function scene:colours()
@@ -447,10 +508,13 @@ function scene:expandSpecials(clear)
         local t = self.grid[cell.r][cell.c]
         local sp = t and t.special
         if sp == "lineH" then
+            self:lineEffect("h", cell.r, cell.c)
             for c = 1, COLS do addCell(clear, cell.r, c) end
         elseif sp == "lineV" then
+            self:lineEffect("v", cell.r, cell.c)
             for r = 1, ROWS do addCell(clear, r, cell.c) end
         elseif sp == "color" then
+            self:colorFlash()
             local targetColor = self:mostCommonColor()
             for r = 1, ROWS do
                 for c = 1, COLS do
@@ -523,10 +587,17 @@ end
 -- Settle / level flow
 -- --------------------------------------------------------------------------
 function scene:onSettled()
-    if self.moves <= 0 then
-        if self.score >= self.target then self:levelComplete() else self:levelFailed() end
+    -- Reaching the target ends the level immediately — advance to the next one.
+    if self.score >= self.target then
+        self:levelComplete()
         return
     end
+    -- Otherwise, out of moves means the level is failed.
+    if self.moves <= 0 then
+        self:levelFailed()
+        return
+    end
+    -- Still playing: reshuffle a dead board, else hand control back.
     if not board.hasValidMove(self:colours(), ROWS, COLS) then
         self:reshuffle()
     else
@@ -574,7 +645,11 @@ function scene:levelComplete()
     if self.finished then return end
     self.finished = true
 
-    local stars = starsFor(self.cfg, self.score)
+    -- Stars reward efficiency: the more moves left when you hit the target,
+    -- the more stars you earn.
+    local frac = math.max(0, self.moves) / self.cfg.moves
+    local stars = (frac >= 0.5) and 3 or ((frac >= 0.2) and 2 or 1)
+
     local data = save.load()
     data.stars = data.stars or {}
     local prev = data.stars[tostring(self.level)] or 0
