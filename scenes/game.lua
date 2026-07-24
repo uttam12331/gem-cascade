@@ -213,14 +213,18 @@ function scene:stopGame()
         self.timers = nil
     end
 
-    if self.grid then
-        for r = 1, ROWS do
-            for c = 1, COLS do
-                local t = self.grid[r] and self.grid[r][c]
-                if t then transition.cancel(t) end
-            end
+    -- Cancel every in-flight tween before removing objects, so no transition
+    -- fires a callback on a freed display object. This must cover gems still
+    -- popping/falling (which are boardGroup children even after leaving the
+    -- grid) and every effect object (float labels, flashes, combo text).
+    local function cancelChildren(group)
+        if not group then return end
+        for i = group.numChildren, 1, -1 do
+            transition.cancel(group[i])
         end
     end
+    cancelChildren(self.boardGroup)
+    cancelChildren(self.fxGroup)
     if self.selector then transition.cancel(self.selector) end
 
     display.remove(self.fxGroup)
@@ -261,6 +265,10 @@ end
 -- add an icon that shows what it does, and announce it.
 function scene:makeSpecial(tile, stype)
     tile.special = stype
+    if tile.icon then -- a re-specialised gem must not stack a second icon
+        display.remove(tile.icon)
+        tile.icon = nil
+    end
     local shape = tile.shape
     shape.strokeWidth = 5
     if stype == "color" then
