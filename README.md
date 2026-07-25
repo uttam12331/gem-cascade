@@ -1,6 +1,6 @@
 # 💎 Gem Cascade
 
-![Gem Cascade preview](docs/preview.svg)
+![Gem Cascade gameplay](docs/gameplay.gif)
 
 A polished match-3 puzzle built with **[Solar2D](https://solar2d.com/)** and **Lua**. Swap adjacent gems to line up three or more; matches clear, gems fall, and new gems drop in — often triggering **cascades** that chain into combo multipliers.
 
